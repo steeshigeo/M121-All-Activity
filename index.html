@@ -1119,7 +1119,7 @@
           <a href="https://forms.gle/cjE3NPNqQhPwHyQZ9" target="_blank" class="link-btn" style="margin-top:0;">
             🔗 Buka Form Submit OPS
           </a>
-          <a href="https://docs.google.com/forms/d/e/1FAIpQLSe8K1gHsP0auF1YougpKE5NK5_9qiEFSuV3Fn7ITF8cs1ojxA/viewform" target="_blank" class="link-btn" style="margin-top:0;">
+          <a href="https://ztevejob.github.io/ems/" target="_blank" class="link-btn" style="margin-top:0;">
             🔗 Buka Form Submit EMS
           </a>
         </div>
@@ -2313,12 +2313,7 @@ function defaultStaffEmails(){
 
 function defaultTrainerLinks(){
   return [
-    {icon:"🔗", title:"Submit Plan & Result", url:"https://forms.gle/CkiXCACKnaPsQF6Q8", note:""},
-    {icon:"📊", title:"Dashboard PNR Tracking ST Q1-Q4 2026", url:"https://docs.google.com/spreadsheets/d/18iSGzacN6ioLUM5JN-CEWRGkt__FEx_oCchE9U9dCnc/edit?usp=sharing", note:""},
-    {icon:"📊", title:"Dashboard Training East Region", url:"https://docs.google.com/spreadsheets/d/1FeRMw7L9gVfnfOHW792mlNtXe9GKuFnTKjIQZmM3NYE/edit?gid=1558849716#gid=1558849716", note:""},
-    {icon:"🌐", title:"Dashboard Mapclub Timur", url:"https://ztevejob.github.io/dailymapclub/#", note:"User: Kode Toko | Pass: maptech"},
-    {icon:"🔗", title:"Submit Weekly Activity Apple Watch", url:"https://docs.google.com/forms/d/e/1FAIpQLSd9sQXnpz9Js8LD3xl6dWqhfydo1BJr6Vk91-vgnYBqm_EtmA/viewform?pli=1", note:""},
-    {icon:"🗑️", title:"Deleted Seed Request", url:"https://docs.google.com/spreadsheets/d/1WhYyHN8gu6QFtoeGVzDpgGQfuv3B74Bc894oFCwrJ_8/edit?usp=sharing", note:""}
+    {icon:"🌐", title:"Portal Retail", url:"https://ztevejob.github.io/Portal-Retail/", note:""}
   ];
 }
 
@@ -2327,7 +2322,10 @@ function sanitizeConfig(cfg) {
   if (!Array.isArray(cfg.staffEmails)) cfg.staffEmails = defaultStaffEmails();
   if (!Array.isArray(cfg.lobProducts)) cfg.lobProducts = defaultLobProducts();
   if (!Array.isArray(cfg.lobStaff)) cfg.lobStaff = defaultLobStaff();
-  if (!Array.isArray(cfg.trainerLinks)) cfg.trainerLinks = defaultTrainerLinks();
+  if (!Array.isArray(cfg.trainerLinks) || !cfg.trainerLinksV2) {
+    cfg.trainerLinks = defaultTrainerLinks();
+    cfg.trainerLinksV2 = true;
+  }
   
   cfg.activities = cfg.activities.filter(a => {
     const nameUpper = a.name.toUpperCase();
@@ -2362,6 +2360,7 @@ function defaultConfig(){
     lobProducts: defaultLobProducts(),
     lobStaff: defaultLobStaff(),
     trainerLinks: defaultTrainerLinks(),
+    trainerLinksV2: true,
     activities: [
       {id:"a1", name:"NPS", icon:"💫", link:"https://docs.google.com/forms/d/e/1FAIpQLSfDm-GxddcdLdITucVsHNJiOH8BqsA0XceNrYv8qr4LxaXudw/viewform?usp=dialog"},
       {id:"a2", name:"NEW MAPCLUB", icon:"🗺️", link:"https://docs.google.com/forms/d/e/1FAIpQLSfDm-GxddcdLdITucVsHNJiOH8BqsA0XceNrYv8qr4LxaXudw/viewform?usp=dialog"},
@@ -4080,7 +4079,14 @@ function sohSetSyncUI(mode){
   const dateLabel = sohFormatReportDate(sohState.sourceDate);
   if(mode === 'syncing'){ dot.classList.add('syncing'); label.textContent = 'Memeriksa data...'; }
   else if(mode === 'error'){ dot.classList.add('error'); label.textContent = 'Gagal sync · ' + sohTimeAgoLabel(); }
-  else { label.textContent = dateLabel ? ('Data per ' + dateLabel) : ('Tersinkron · ' + sohTimeAgoLabel()); }
+  else {
+    if(dateLabel){
+      const isUpToDate = dateLabel === sohFormatReportDate(new Date());
+      label.textContent = 'Data per ' + dateLabel + (isUpToDate ? '' : ' (incharge yg bertugas blm update)');
+    } else {
+      label.textContent = 'Tersinkron · ' + sohTimeAgoLabel();
+    }
+  }
 }
 
 function sohToggleSkeleton(show){
