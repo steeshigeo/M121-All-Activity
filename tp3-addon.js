@@ -11,7 +11,6 @@ const T = {
   DEMO_NAME: 'Demo LOB Champion',
   UPLOAD_TUJUAN: 'LOB Champion',   // tujuan yang dikenal Apps Script upload foto existing
   SESSION_START: '2026-12-01',     // rekap OPS/EMS dihitung mulai tanggal ini
-  COUNT_OTHER: false               // foto LOB lama di luar 4 kategori (mis. iPhone): true = ikut dihitung ke target
 };
 const MS = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
 const ML = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
@@ -84,7 +83,6 @@ async function copyText(t) {
 }
 const thumb = u => { const m = String(u).match(/\/d\/([\w-]+)/) || String(u).match(/[?&]id=([\w-]+)/); return m ? 'https://drive.google.com/thumbnail?id=' + m[1] + '&sz=w400' : u; };
 const lobOf = e => T.LOBS.indexOf(e.lob) >= 0 ? e.lob : 'Lainnya';
-const counts = e => lobOf(e) !== 'Lainnya' || T.COUNT_OTHER;
 const stat = n => n > T.TARGET ? ['Melebihi Target', 'ok'] : n === T.TARGET ? ['Target Tercapai', 'ok'] : ['Belum Tercapai', 'warn'];
 function mapLob(s) {
   s = (s || '').toLowerCase();
@@ -214,31 +212,28 @@ function lobData() {
   const f = ds.reduce((a, d) => a.concat(lg(LK(d))), []).filter(e => (!L.staff || e.staff === L.staff) && (!L.lob || lobOf(e) === L.lob));
   const tot = {}; T.LOBS.forEach(l => tot[l] = 0); let other = 0;
   f.forEach(e => { const l = lobOf(e); if (l === 'Lainnya') other++; else tot[l]++; });
-  const per = days.map(d => { const es = lg(LK(d)), c = {}; T.LOBS.forEach(l => c[l] = 0); es.forEach(e => { const l = lobOf(e); if (l in c) c[l]++; }); return { d: d, c: c, n: es.filter(counts).length }; });
+  const per = days.map(d => { const es = lg(LK(d)), c = {}; T.LOBS.forEach(l => c[l] = 0); es.forEach(e => { const l = lobOf(e); if (l in c) c[l]++; }); return { d: d, c: c }; });
   return { ds: ds, f: f, tot: tot, other: other, per: per };
 }
 async function lobLoad() { lobRender(); await sync(LK, lDates()); lobRender(); }
 function lobRender() {
   const b = $('tp3LobBody'); if (!b) return;
-  const D = lobData(), single = D.ds.length === 1;
+  const D = lobData(), single = D.ds.length === 1, p0 = single && D.per[0], unf = !L.staff && !L.lob;
   const ss = $('tp3LStaff'), names = {}; config.staff.forEach(n => names[n] = 1); ds2(D).forEach(e => names[e.staff] = 1);
   ss.innerHTML = '<option value="">Semua staff</option>' + Object.keys(names).map(n => '<option value="' + escapeHtml(n) + '">' + escapeHtml(n) + '</option>').join(''); ss.value = L.staff;
   const total = D.f.length;
-  let head = '';
-  if (single && D.per[0]) {
-    const p = D.per[0], s = stat(p.n);
-    head = '<div class="tp3-card" style="margin-bottom:14px"><div class="l">Target harian (gabungan semua LOB)</div><div class="n">' + p.n + '/' + T.TARGET + '</div><div class="tp3-bar"><i style="width:' + Math.min(100, p.n / T.TARGET * 100) + '%"></i></div><span class="tp3-st ' + s[1] + '">' + s[0] + '</span></div>';
-  } else {
-    const ok = D.per.filter(p => p.n >= T.TARGET).length;
-    head = '<div class="tp3-card" style="margin-bottom:14px"><div class="l">Hari target tercapai (≥' + T.TARGET + ' foto gabungan)</div><div class="n">' + ok + ' / ' + D.per.length + ' hari</div></div>';
-  }
-  const cards = T.LOBS.map(l => '<div class="tp3-card"><div class="l">' + l + '</div><div class="n">' + D.tot[l] + '</div><small>foto / submission</small></div>').join('') +
-    '<div class="tp3-card"><div class="l">Total</div><div class="n">' + total + '</div><small>' + (D.other ? D.other + ' foto di luar 4 kategori (mis. iPhone), tidak dihitung ke target' : 'foto / submission') + '</small></div>';
-  const rows = D.per.slice().reverse().map(p => { const s = stat(p.n); return '<tr><td><b>' + short(p.d) + '</b></td>' + T.LOBS.map(l => '<td style="text-align:center">' + p.c[l] + '</td>').join('') + '<td style="text-align:center;font-weight:800">' + p.n + '/' + T.TARGET + '</td><td><span class="tp3-st ' + s[1] + '">' + s[0] + '</span></td></tr>'; }).join('');
+  const okN = D.per.reduce((a, p) => a + T.LOBS.filter(l => p.c[l] >= T.TARGET).length, 0), all = D.per.length * T.LOBS.length;
+  const head = single ? '' : '<div class="tp3-card" style="margin-bottom:14px"><div class="l">Target tercapai (' + T.TARGET + ' foto per kategori per hari)</div><div class="n">' + okN + ' / ' + all + '</div><small>kategori-hari</small></div>';
+  const cards = T.LOBS.map(l => {
+    let extra = '<small>foto / submission</small>';
+    if (p0 && unf) { const n = p0.c[l], s = stat(n); extra = '<div class="tp3-bar"><i style="width:' + Math.min(100, n / T.TARGET * 100) + '%"></i></div><span class="tp3-st ' + s[1] + '">' + n + '/' + T.TARGET + ' · ' + s[0] + '</span>'; }
+    return '<div class="tp3-card"><div class="l">' + l + '</div><div class="n">' + D.tot[l] + '</div>' + extra + '</div>';
+  }).join('') + '<div class="tp3-card"><div class="l">Total</div><div class="n">' + total + '</div><small>' + (D.other ? D.other + ' foto di luar 4 kategori (mis. iPhone)' : 'foto / submission') + '</small></div>';
+  const rows = D.per.slice().reverse().map(p => '<tr><td><b>' + short(p.d) + '</b></td>' + T.LOBS.map(l => { const n = p.c[l], s = stat(n); return '<td style="text-align:center"><span class="tp3-st ' + s[1] + '">' + n + '/' + T.TARGET + (n > T.TARGET ? ' ↑' : '') + '</span></td>'; }).join('') + '</tr>').join('');
   const gal = D.f.slice().sort((a, c) => (c.ts || 0) - (a.ts || 0)).slice(0, 60).map(e =>
     '<a class="tp3-ph" href="' + escapeHtml(e.url) + '" target="_blank" rel="noopener"><img loading="lazy" src="' + escapeHtml(thumb(e.url)) + '" alt="" onerror="this.style.display=\'none\'"><div class="tp3-pc"><b>' + escapeHtml(e.staff) + '</b>' + escapeHtml(lobOf(e)) + ' · ' + short(e.date) + '</div></a>').join('');
   b.innerHTML = head + '<div class="tp3-grid">' + cards + '</div>' +
-    '<div class="section-label">Target per tanggal (semua staff & kategori)</div><div class="data-table-wrap" style="margin-bottom:16px"><table class="data-table"><thead><tr><th>Tgl</th><th>Mac</th><th>iPad</th><th>Watch</th><th>AirPods</th><th>Total</th><th>Status</th></tr></thead><tbody>' + (rows || '<tr><td colspan="7" style="text-align:center;color:var(--text-faint)">Belum ada tanggal pada periode ini.</td></tr>') + '</tbody></table></div>' +
+    '<div class="section-label">Target per tanggal (' + T.TARGET + ' foto per kategori, semua staff)</div><div class="data-table-wrap" style="margin-bottom:16px"><table class="data-table"><thead><tr><th>Tgl</th><th style="text-align:center">Mac</th><th style="text-align:center">iPad</th><th style="text-align:center">Watch</th><th style="text-align:center">AirPods</th></tr></thead><tbody>' + (rows || '<tr><td colspan="5" style="text-align:center;color:var(--text-faint)">Belum ada tanggal pada periode ini.</td></tr>') + '</tbody></table></div>' +
     '<div class="section-label">Gallery evidence' + (total > 60 ? ' (60 terbaru dari ' + total + ')' : '') + '</div>' +
     (gal ? '<div class="tp3-gal">' + gal + '</div>' : '<div style="color:var(--text-faint);font-size:13px">Belum ada foto untuk filter ini.</div>');
 }
@@ -250,10 +245,13 @@ function lobText() {
   out.push('', '*STAFF SUBMISSION*');
   const g = {}; D.f.forEach(e => { const k = e.staff + ' – ' + lobOf(e); g[k] = (g[k] || 0) + 1; });
   const ks = Object.keys(g); if (ks.length) ks.forEach(k => out.push('- ' + k + ' – ' + g[k] + ' foto')); else out.push('- Belum ada submission');
-  out.push('', '*DAILY TARGET*');
-  if (single && D.per[0]) { out.push('- Total Foto: ' + D.per[0].n, '- Target: ' + T.TARGET + ' Foto', '- Status: ' + stat(D.per[0].n)[0]); }
-  else { D.per.forEach(p => out.push('- ' + short(p.d) + ': ' + p.n + '/' + T.TARGET + ' ' + (p.n >= T.TARGET ? '✅' : '❌'))); out.push('- Hari tercapai: ' + D.per.filter(p => p.n >= T.TARGET).length + ' dari ' + D.per.length + ' hari'); }
-  if (filt) out.push('', '(Foto per kategori/staff mengikuti filter; target dihitung dari semua staff & kategori)');
+  out.push('', '*DAILY TARGET*', '- Target: ' + T.TARGET + ' Foto per kategori');
+  if (single && D.per[0]) T.LOBS.forEach(l => { const n = D.per[0].c[l]; out.push('- ' + l + ': ' + n + '/' + T.TARGET + ' – ' + stat(n)[0]); });
+  else {
+    D.per.forEach(p => out.push('- ' + short(p.d) + ': ' + T.LOBS.map(l => l + ' ' + p.c[l] + '/' + T.TARGET).join(' | ')));
+    out.push('- Target tercapai: ' + D.per.reduce((a, p) => a + T.LOBS.filter(l => p.c[l] >= T.TARGET).length, 0) + ' dari ' + D.per.length * T.LOBS.length + ' kategori-hari');
+  }
+  if (filt) out.push('', '(Foto per kategori/staff mengikuti filter; target dihitung dari semua staff)');
   return out.join('\n');
 }
 function initLob() {
@@ -309,14 +307,6 @@ function aggregate(ds) {
   });
   return { cat: cat, ses: ses, days: days, has: has };
 }
-function prevOf(ds) {
-  if (!ds.length) return [];
-  const a = P(ds[0]), b = P(ds[ds.length - 1]);
-  if (a.getDate() === 1 && new Date(b.getFullYear(), b.getMonth() + 1, 0).getDate() === b.getDate() && a.getMonth() === b.getMonth()) {
-    const f = new Date(a.getFullYear(), a.getMonth() - 1, 1), l = new Date(a.getFullYear(), a.getMonth(), 0); return rng(iso(f), iso(l));
-  }
-  return rng(addD(ds[0], -ds.length), addD(ds[0], -1));
-}
 let last = [], busy = false;
 function ensureCard() {
   if ($('tp3Extra')) return;
@@ -328,12 +318,8 @@ function ensureCard() {
 }
 function drawExtras() {
   const el = $('tp3ABody'); if (!el || !last.length) return;
-  const A = aggregate(last), B = aggregate(prevOf(last)), sd = Object.keys(A.days).sort();
-  const cards = CATS.map(c => {
-    const v = A.cat[c[0]], p = B.cat[c[0]];
-    const d = B.has ? '<small>' + (v >= p ? '▲' : '▼') + ' ' + Math.abs(v - p) + ' vs periode lalu (' + p + ')</small>' : '<small>periode lalu: belum ada data</small>';
-    return '<div class="tp3-card"><div class="l">' + c[1] + '</div><div class="n">' + (A.has ? v : '–') + '</div>' + d + '</div>';
-  }).join('');
+  const A = aggregate(last), sd = Object.keys(A.days).sort();
+  const cards = CATS.map(c => '<div class="tp3-card"><div class="l">' + c[1] + '</div><div class="n">' + (A.has ? A.cat[c[0]] : '–') + '</div></div>').join('');
   const total = A.has ? CATS.reduce((a, c) => a + A.cat[c[0]], 0) : '–';
   let sess;
   if (last[last.length - 1] < T.SESSION_START) sess = '<div style="color:var(--text-faint);font-size:13px">Rekap sesi OPS & EMS dihitung mulai ' + label([T.SESSION_START]) + '.</div>';
@@ -351,10 +337,25 @@ function sumText() {
   else { out.push('- Total OPS: ' + A.ses.OPS + ' sesi', '- Total EMS: ' + A.ses.EMS + ' sesi', '- Total Session: ' + (A.ses.OPS + A.ses.EMS) + ' sesi', '', '*SESSION DETAIL*'); sd.forEach(d => out.push('- ' + short(d) + ': OPS ' + A.days[d].OPS + ' | EMS ' + A.days[d].EMS)); }
   return out.join('\n');
 }
+function drawStaffChart() {
+  const cv = $('staffBarChart'); if (!cv || typeof Chart === 'undefined') return;
+  const dn = $('activityDoughnutChart');
+  if (dn) { const c = dn.closest('.chart-card'); if (c) c.style.display = 'none'; const g = dn.closest('.chart-grid'); if (g) g.style.gridTemplateColumns = '1fr'; }
+  const card = cv.closest('.chart-card'), ttl = card && card.querySelector('.section-label'); if (ttl) ttl.textContent = 'Aktivitas per Staff';
+  const rows = typeof currentSummaryDataset !== 'undefined' ? currentSummaryDataset : [], by = {}, acts = {};
+  rows.forEach(r => { (by[r.staff] = by[r.staff] || { t: 0 }); by[r.staff][r.activity] = (by[r.staff][r.activity] || 0) + r.count; by[r.staff].t += r.count; acts[r.activity] = 1; });
+  const staff = Object.keys(by).sort((a, b) => by[b].t - by[a].t), al = Object.keys(acts);
+  const pal = ['#0fb87f', '#007aff', '#ff6b4a', '#a44fe0', '#d98200', '#ff375f', '#0ea89a', '#8e8e93'];
+  if (typeof staffChartInstance !== 'undefined' && staffChartInstance) staffChartInstance.destroy();
+  staffChartInstance = new Chart(cv.getContext('2d'), {
+    type: 'bar',
+    data: { labels: staff.length ? staff : ['Tidak Ada Data'], datasets: al.length ? al.map((a, i) => ({ label: a, data: staff.map(s => by[s][a] || 0), backgroundColor: pal[i % pal.length], borderRadius: 4 })) : [{ label: 'Aktivitas', data: [0] }] },
+    options: { responsive: true, aspectRatio: window.innerWidth < 640 ? 1 : 2, plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } }, scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } } }
+  });
+}
 function extras(ds) {
-  last = ds; ensureCard(); drawExtras(); if (busy) return; busy = true;
-  const pv = prevOf(ds);
-  Promise.all([sync(TK, ds), sync(TK, pv), syncDay(pv)]).catch(() => {}).then(() => { busy = false; drawExtras(); });
+  last = ds; ensureCard(); drawExtras(); drawStaffChart(); if (busy) return; busy = true;
+  sync(TK, ds).catch(() => {}).then(() => { busy = false; drawExtras(); });
 }
 const _pr = processAndRenderSummaryData;
 processAndRenderSummaryData = function (ds) { _pr(ds); try { extras(ds); } catch (e) { console.error(e); } };
@@ -367,6 +368,183 @@ function initWeek() {
   f.before(w);
   const ap = () => { $('summaryStartInput').value = wk; $('summaryEndInput').value = addD(wk, 6); $('tp3WkL').textContent = short(wk) + ' – ' + short(addD(wk, 6)); setSummaryFilterMode('range'); };
   $('tp3Wk').onclick = ap; $('tp3WkP').onclick = () => { wk = addD(wk, -7); ap(); }; $('tp3WkN').onclick = () => { wk = addD(wk, 7); ap(); };
+}
+
+/* ---------- Jadwal Staff (CSV Google Sheets: hanya blok OPS, EMS, TRAINING) ---------- */
+const esc = escapeHtml;
+const JD_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS-A61xnmydehVz1oKW4fZ07gcZZguz-UPVewcRnqb1hhIyb5Nn8D8ayAjWFJE35RcADK2LdrysmF6f/pub?gid=273499963&single=true&output=csv';
+const JD_BM = { JANUARI: 1, FEBRUARI: 2, MARET: 3, APRIL: 4, MEI: 5, JUNI: 6, JULI: 7, AGUSTUS: 8, SEPTEMBER: 9, OKTOBER: 10, NOVEMBER: 11, DESEMBER: 12 };
+const JD_DESC = {
+  OPS: { S1: '13.00', S2: '15.00', S3: '18.00' },
+  EMS: { 'E1.M': 'Sesi 1 · MacBook', 'E2.M': 'Sesi 2 · MacBook', 'E1.W': 'Sesi 1 · Apple Watch', 'E2.W': 'Sesi 2 · Apple Watch', 'E1.ACC': 'Sesi 1 · Aksesoris', 'E2.ACC': 'Sesi 2 · Aksesoris' },
+  TRAINING: { 'TR.P': 'Training Pagi', 'TR.S': 'Training Siang', 'TR': 'Training', 'RP': 'Roleplay' }
+};
+const JD_ORD = { OPS: ['S1', 'S2', 'S3'], EMS: ['E1.M', 'E1.W', 'E1.ACC', 'E2.M', 'E2.W', 'E2.ACC'], TRAINING: ['TR.P', 'TR.S', 'TR', 'RP'] };
+const JD_BLK = [['OPS', 'OPS'], ['EMS', 'EMS'], ['TRAINING', 'Training']];
+const pad2 = n => String(n).padStart(2, '0');
+const jdSort = (b, cs) => cs.slice().sort((x, y) => { const o = JD_ORD[b], i = o.indexOf(x), j = o.indexOf(y); return (i < 0 ? 99 : i) - (j < 0 ? 99 : j) || x.localeCompare(y); });
+const jdFmt = ts => new Date(ts).toLocaleString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+function jdCSV(t) {
+  const rows = []; let r = [], c = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ',') { r.push(c); c = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; r.push(c); c = ''; rows.push(r); r = []; }
+    else c += ch;
+  }
+  if (c !== '' || r.length) { r.push(c); rows.push(r); }
+  return rows;
+}
+const jdKey = n => n.toUpperCase().replace(/[^A-Z ]/g, ' ').replace(/\s+/g, ' ').trim();
+function jdParse(text) {
+  const rows = jdCSV(text), t = ((rows[0] && rows[0][0]) || '').toUpperCase().trim(), m = t.match(/^([A-Z]+)\s+(\d{4})$/);
+  if (!m || !JD_BM[m[1]]) throw new Error('judul bulan di sel A1 tidak terbaca (formatnya harus seperti "DESEMBER 2026")');
+  const year = +m[2], mon = JD_BM[m[1]], dim = new Date(year, mon, 0).getDate();
+  const snap = { month: year + '-' + pad2(mon), title: t, staff: {}, hasData: false };
+  const WANT = { OPS: 1, EMS: 1, TRAINING: 1 };
+  for (let i = 1; i < rows.length; i++) {
+    const title = ((rows[i][0]) || '').trim().toUpperCase(), hdr = rows[i + 1];
+    if (WANT[title] !== 1 || !hdr || ((hdr[0]) || '').trim().toUpperCase() !== 'NAMA') continue;
+    const cols = []; let prev = 0;
+    for (let c = 2; c < hdr.length; c++) { const n = parseInt(((hdr[c]) || '').trim(), 10); if (!n) continue; if (n <= prev || n > dim) break; prev = n; cols.push([c, n]); }   // kolom "1, 2" di ujung kanan = bulan berikutnya, diabaikan
+    let j = i + 2; const dr = rows[j];
+    if (dr && !((dr[0]) || '').trim() && /^(MON|TUE|WED|THU|FRI|SAT|SUN)/i.test(((dr[2]) || '').trim())) j++;
+    for (; j < rows.length; j++) {
+      const r = rows[j], nm = ((r[0]) || '').trim(); if (!nm) break;
+      const k = jdKey(nm), o = snap.staff[k] || (snap.staff[k] = { name: nm, OPS: {}, EMS: {}, TRAINING: {} });
+      cols.forEach(cd => {
+        const raw = ((r[cd[0]]) || '').trim(); if (!raw) return;
+        const cs = raw.toUpperCase().split(/[\s,;+]+/).filter(Boolean);
+        if (cs.length) { o[title][cd[1]] = cs; snap.hasData = true; }
+      });
+    }
+  }
+  return snap;
+}
+function jdLev(a, b) {
+  const m = []; for (let i = 0; i <= a.length; i++) m[i] = [i]; for (let j = 1; j <= b.length; j++) m[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) m[i][j] = Math.min(m[i - 1][j] + 1, m[i][j - 1] + 1, m[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return m[a.length][b.length];
+}
+const jdTok = s => jdKey(s).split(' ').filter(x => x.length > 1);
+const jdSame = (a, b) => a === b || (Math.min(a.length, b.length) >= 6 && jdLev(a, b) <= 2);
+function jdName(n) {   // samakan nama sheet dengan daftar staff aplikasi (minimal 2 kata cocok); kalau tidak ada, pakai nama sheet
+  const A = jdTok(n); let best = null, bs = 0;
+  (config.staff || []).forEach(s => { const B = jdTok(s), sc = A.filter(x => B.some(y => jdSame(x, y))).length; if (sc > bs) { bs = sc; best = s; } });
+  return bs >= 2 ? best : n.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+}
+
+const J = { snaps: {}, month: '', mode: localStorage.getItem('tp3:jd:mode') || 'me', staff: localStorage.getItem('tp3:jd:staff') || '', all: false, err: '', emptyLive: '', loading: false, t: 0, lastOk: +localStorage.getItem('tp3:jadwal:lastok') || 0 };
+const jdIdx = () => { try { return JSON.parse(localStorage.getItem('tp3:jadwal:idx') || '[]'); } catch (e) { return []; } };
+const jdIdxSet = a => { try { localStorage.setItem('tp3:jadwal:idx', JSON.stringify(a)); } catch (e) {} };
+async function jdSnap(m) {
+  if (J.snaps[m]) return J.snaps[m];
+  try { const v = JSON.parse(localStorage.getItem('tp3:jadwal:' + m) || 'null'); if (v && v.staff) { J.snaps[m] = v; return v; } } catch (e) {}
+  try { const raw = await remoteGet('tp3_jadwal_' + m), v = raw ? JSON.parse(raw) : null; if (v && v.staff) { J.snaps[m] = v; try { localStorage.setItem('tp3:jadwal:' + m, JSON.stringify(v)); } catch (e) {} return v; } } catch (e) {}
+  return null;
+}
+async function jdKeep(snap) {   // simpan salinan bulan ini (hanya kalau ada isi) agar bulan lama tetap bisa dilihat setelah sheet diganti
+  const a = Array.from(new Set(jdIdx().concat([snap.month]))); jdIdxSet(a);
+  try { await remoteSet('tp3_jadwal_' + snap.month, snap); await remoteSet('tp3_jadwal_index', a); } catch (e) {}
+}
+async function jdLoad() {
+  if (J.loading) return; J.loading = true; J.t = Date.now(); jdRender();
+  try {
+    try { const raw = await remoteGet('tp3_jadwal_index'), a = raw ? JSON.parse(raw) : []; if (Array.isArray(a)) jdIdxSet(Array.from(new Set(jdIdx().concat(a)))); } catch (e) {}
+    const r = await _fetch(JD_CSV + '&t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const snap = jdParse(await r.text());
+    J.err = ''; J.emptyLive = ''; J.lastOk = Date.now(); try { localStorage.setItem('tp3:jadwal:lastok', String(J.lastOk)); } catch (e) {}
+    if (snap.hasData) { snap.savedAt = Date.now(); J.snaps[snap.month] = snap; try { localStorage.setItem('tp3:jadwal:' + snap.month, JSON.stringify(snap)); } catch (e) {} jdKeep(snap); }
+    else {   // sheet terbaca tapi kosong: jangan timpa salinan terakhir yang berisi
+      const prev = J.snaps[snap.month] && J.snaps[snap.month].hasData ? J.snaps[snap.month] : await jdSnap(snap.month);
+      if (prev && prev.hasData) J.emptyLive = snap.month; else J.snaps[snap.month] = snap;
+    }
+    const cur = iso(new Date()).slice(0, 7);
+    if (!J.month) J.month = (Object.keys(J.snaps).concat(jdIdx()).indexOf(cur) >= 0) ? cur : snap.month;
+    if (!J.snaps[J.month]) await jdSnap(J.month);
+  } catch (e) {
+    J.err = e.message || 'tidak diketahui';
+    const ms = jdIdx().slice().sort().reverse(); if (!J.month && ms.length) J.month = ms[0];
+    if (J.month) await jdSnap(J.month);
+  }
+  J.loading = false; jdRender();
+}
+const jdChip = (b, c) => '<span class="jd-chip">' + esc(c) + '</span>' + (JD_DESC[b][c] ? '<span class="jd-dim">' + esc(JD_DESC[b][c]) + '</span>' : '');
+function jdRender() {
+  const body = $('jdBody'); if (!body) return;
+  const months = Array.from(new Set(jdIdx().concat(Object.keys(J.snaps)))).sort().reverse(), ms = $('jdMonth');
+  ms.innerHTML = months.length ? months.map(m => { const a = m.split('-'); return '<option value="' + m + '">' + ML[+a[1] - 1] + ' ' + a[0] + '</option>'; }).join('') : '<option value="">Belum ada data</option>';
+  if (!J.month || months.indexOf(J.month) < 0) J.month = months[0] || ''; ms.value = J.month;
+  const snap = J.snaps[J.month] || null, ss = $('jdStaff');
+  const list = snap ? Object.keys(snap.staff).map(k => ({ k: k, n: jdName(snap.staff[k].name) })).sort((a, b) => a.n.localeCompare(b.n)) : [];
+  ss.innerHTML = '<option value="">' + (J.mode === 'me' ? 'Pilih nama staff…' : 'Semua staff') + '</option>' + list.map(x => '<option value="' + esc(x.k) + '">' + esc(x.n) + '</option>').join('');
+  ss.value = snap && snap.staff[J.staff] ? J.staff : '';
+  const who = ss.value;
+  $('jdInfo').textContent = (J.loading ? 'Memuat jadwal… ' : '') + (J.lastOk ? 'Terakhir berhasil diperbarui: ' + jdFmt(J.lastOk) : 'Belum pernah berhasil memuat dari sheet') + ' · data Google Sheets bisa tertunda ± 5 menit';
+  let ban = '';
+  if (J.err) ban = '<div class="jd-ban bad">⚠️ Gagal memuat jadwal terbaru (' + esc(J.err) + ').' + (snap && snap.hasData ? ' Menampilkan data terakhir yang berhasil dimuat' + (snap.savedAt ? ' (' + jdFmt(snap.savedAt) + ')' : '') + '.' : '') + '</div>';
+  else if (J.emptyLive && J.emptyLive === J.month) ban = '<div class="jd-ban warn">Sheet saat ini belum berisi jadwal untuk bulan ini. Menampilkan data terakhir yang tersimpan.</div>';
+  else if (snap && !snap.hasData) ban = '<div class="jd-ban warn">Sheet ' + esc(snap.title) + ' berhasil dimuat, tetapi belum ada kode jadwal yang terisi.</div>';
+  else if (!snap && !J.loading) ban = '<div class="jd-ban warn">Belum ada data jadwal.</div>';
+  $('jdBanner').innerHTML = ban;
+  if (!snap || !snap.hasData) { body.innerHTML = ''; return; }
+  if (J.mode === 'me' && !who) { body.innerHTML = '<div class="jd-dim" style="padding:8px 2px">Pilih nama staff untuk melihat jadwalmu.</div>'; return; }
+  const a = J.month.split('-'), dim = new Date(+a[0], +a[1], 0).getDate(), today = iso(new Date());
+  let html = '', n = 0;
+  for (let d = 1; d <= dim; d++) {
+    const key = J.month + '-' + pad2(d), head = P(key).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    let rows = '', has = false;
+    if (J.mode === 'me') {
+      const o = snap.staff[who];
+      JD_BLK.forEach(b => { const cs = o[b[0]][d]; if (cs) has = true; rows += '<div class="jd-row"><span class="jd-lbl">' + b[1] + '</span><span>' + (cs ? cs.map(c => jdChip(b[0], c)).join(' ') : '<span class="jd-dim">-</span>') + '</span></div>'; });
+    } else {
+      JD_BLK.forEach(b => {
+        const map = {};
+        Object.keys(snap.staff).forEach(k => { if (who && k !== who) return; (snap.staff[k][b[0]][d] || []).forEach(c => { (map[c] = map[c] || []).push(jdName(snap.staff[k].name)); }); });
+        const cs = jdSort(b[0], Object.keys(map)); if (cs.length) has = true;
+        rows += '<div class="jd-row"><span class="jd-lbl">' + b[1] + '</span><span>' + (cs.length ? cs.map(c => '<div style="margin:2px 0">' + jdChip(b[0], c) + ' ' + map[c].map(esc).join(', ') + '</div>').join('') : '<span class="jd-dim">-</span>') + '</span></div>';
+      });
+    }
+    if (!has && !J.all) continue;
+    n++; html += '<div class="tp3-card jd-day' + (key === today ? ' jd-today' : '') + '"><div class="jd-h">' + esc(head) + (key === today ? ' · hari ini' : '') + '</div>' + rows + '</div>';
+  }
+  body.innerHTML = n ? html : '<div class="jd-dim" style="padding:8px 2px">Belum ada jadwal terisi' + (who ? ' untuk staff ini' : '') + ' pada bulan ini.</div>';
+}
+function initJadwal() {
+  const nav = document.querySelector('.sidebar-nav'), after = $('navTrainer');
+  const b = document.createElement('button'); b.className = 'nav-item'; b.id = 'navJadwal'; b.textContent = '📅 Jadwal Staff'; b.onclick = () => switchTab('Jadwal');
+  if (after) after.after(b); else if (nav) nav.appendChild(b);
+  const v = document.createElement('section'); v.id = 'viewJadwal'; v.className = 'view-panel';
+  v.innerHTML = '<div class="glass-card"><div class="photo-header"><h2>📅 Jadwal Staff</h2><button type="button" class="btn-action btn-copy" id="jdRef" style="padding:9px 14px">🔄 Refresh Jadwal</button></div>' +
+    '<div id="jdInfo" class="jd-dim" style="margin-bottom:12px"></div>' +
+    '<div class="tp3-seg" id="jdSeg"><button data-m="me" class="' + (J.mode === 'me' ? 'on' : '') + '">👤 Jadwal Personal</button><button data-m="all" class="' + (J.mode === 'all' ? 'on' : '') + '">👥 Semua Jadwal</button></div>' +
+    '<div class="tp3-ctl"><select id="jdStaff"></select><select id="jdMonth"></select></div>' +
+    '<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-bottom:14px"><input type="checkbox" id="jdAll" style="width:auto"> Tampilkan semua tanggal (termasuk yang kosong)</label>' +
+    '<div id="jdBanner"></div><div id="jdBody"></div></div>';
+  document.querySelector('.main-content').appendChild(v);
+  const cs = document.createElement('style');
+  cs.textContent = '.jd-dim{font-size:11.5px;color:var(--text-dim);margin-left:4px}.jd-day{margin-bottom:10px}.jd-h{font-weight:800;font-size:14px;margin-bottom:6px}' +
+    '.jd-row{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-top:1px solid var(--border)}.jd-lbl{width:62px;flex-shrink:0;font-size:11px;font-weight:800;color:var(--text-dim);text-transform:uppercase}' +
+    '.jd-chip{display:inline-block;background:var(--mint-soft);color:var(--chip-text);font-weight:800;font-size:12.5px;padding:3px 10px;border-radius:99px;margin:2px 0}.jd-today{border-color:var(--mint)}' +
+    '.jd-ban{padding:10px 12px;border-radius:12px;font-size:12.5px;font-weight:600;margin-bottom:12px}.jd-ban.bad{background:var(--bad-bg);color:var(--bad)}.jd-ban.warn{background:var(--warn-bg);color:var(--warn)}';
+  document.head.appendChild(cs);
+  $('jdSeg').onclick = e => { const x = e.target.closest('button'); if (!x) return; J.mode = x.dataset.m; try { localStorage.setItem('tp3:jd:mode', J.mode); } catch (_) {} document.querySelectorAll('#jdSeg button').forEach(y => y.classList.toggle('on', y === x)); jdRender(); };
+  $('jdStaff').onchange = e => { J.staff = e.target.value; try { localStorage.setItem('tp3:jd:staff', J.staff); } catch (_) {} jdRender(); };
+  $('jdMonth').onchange = async e => { J.month = e.target.value; await jdSnap(J.month); jdRender(); };
+  $('jdAll').onchange = e => { J.all = e.target.checked; jdRender(); };
+  $('jdRef').onclick = () => jdLoad();
+  const _sw = switchTab;
+  switchTab = function (t) {
+    ['nav', 'view'].forEach(x => { const el = $(x + 'Jadwal'); if (el) el.classList.remove('active'); });
+    _sw(t);
+    if (t === 'Jadwal' && Date.now() - J.t > 60000) jdLoad(); else if (t === 'Jadwal') jdRender();
+  };
+  setInterval(() => { const el = $('viewJadwal'); if (el && el.classList.contains('active')) jdLoad(); }, 300000);
+  jdRender();
 }
 
 /* ---------- gaya (memakai variabel tema yang sudah ada: light/dark otomatis) ---------- */
@@ -385,7 +563,7 @@ st.textContent = '.tp3-seg,.tp3-week{display:flex;gap:6px;align-items:center}.tp
 document.head.appendChild(st);
 
 /* ---------- start ---------- */
-initDemo(); initLob(); initWeek();
+initDemo(); initLob(); initWeek(); initJadwal();
 renderAllChecklist();
 flush(); setInterval(flush, 120000);
 })();
