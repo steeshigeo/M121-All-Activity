@@ -455,7 +455,7 @@ function jdName(n) {   // samakan nama sheet dengan daftar staff aplikasi (minim
   return bs >= 2 ? best : n.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 }
 
-const J = { snaps: {}, month: '', mode: localStorage.getItem('tp3:jd:mode') || 'me', staff: localStorage.getItem('tp3:jd:staff') || '', all: false, err: '', emptyLive: '', loading: false, t: 0, lastOk: +localStorage.getItem('tp3:jadwal:lastok') || 0 };
+const J = { snaps: {}, date: iso(new Date()), staff: localStorage.getItem('tp3:jd:staff') || '', sheetTitle: '', err: '', emptyLive: '', loading: false, t: 0, lastOk: +localStorage.getItem('tp3:jadwal:lastok') || 0 };
 const jdIdx = () => { try { return JSON.parse(localStorage.getItem('tp3:jadwal:idx') || '[]'); } catch (e) { return []; } };
 const jdIdxSet = a => { try { localStorage.setItem('tp3:jadwal:idx', JSON.stringify(a)); } catch (e) {} };
 async function jdSnap(m) {
@@ -481,56 +481,66 @@ async function jdLoad() {
       const prev = J.snaps[snap.month] && J.snaps[snap.month].hasData ? J.snaps[snap.month] : await jdSnap(snap.month);
       if (prev && prev.hasData) J.emptyLive = snap.month; else J.snaps[snap.month] = snap;
     }
-    const cur = iso(new Date()).slice(0, 7);
-    if (!J.month) J.month = (Object.keys(J.snaps).concat(jdIdx()).indexOf(cur) >= 0) ? cur : snap.month;
-    if (!J.snaps[J.month]) await jdSnap(J.month);
+    J.sheetTitle = snap.title;
+    await Promise.all(jdNeed().map(jdSnap));
   } catch (e) {
     J.err = e.message || 'tidak diketahui';
-    const ms = jdIdx().slice().sort().reverse(); if (!J.month && ms.length) J.month = ms[0];
-    if (J.month) await jdSnap(J.month);
+    await Promise.all(jdNeed().map(jdSnap));
   }
   J.loading = false; jdRender();
 }
 const jdChip = (b, c) => '<span class="jd-chip">' + esc(c) + '</span>' + (JD_DESC[b][c] ? '<span class="jd-dim">' + esc(JD_DESC[b][c]) + '</span>' : '');
+const JD_DOW = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
+const jdSnapOf = ds => J.snaps[ds.slice(0, 7)] || null;
+function jdNeed() { const mon = monOf(P(J.date)); return Array.from(new Set([J.date.slice(0, 7), mon.slice(0, 7), addD(mon, 6).slice(0, 7)])); }
+async function jdGo(ds) { if (!ds) return; J.date = ds; await Promise.all(jdNeed().map(jdSnap)); jdRender(); }
+function jdEntries(ds, who) {   // { OPS:{kode:[nama]}, EMS:{...}, TRAINING:{...} } untuk satu tanggal
+  const snap = jdSnapOf(ds), d = +ds.slice(8), out = { OPS: {}, EMS: {}, TRAINING: {} }; if (!snap) return out;
+  Object.keys(snap.staff).forEach(k => { if (who && k !== who) return; JD_BLK.forEach(b => { (snap.staff[k][b[0]][d] || []).forEach(c => { (out[b[0]][c] = out[b[0]][c] || []).push(jdName(snap.staff[k].name)); }); }); });
+  return out;
+}
+function jdDayCard(b, title, map) {
+  const cs = jdSort(b, Object.keys(map));
+  return '<div class="tp3-card jd-day"><div class="jd-h">' + title + '</div>' + (cs.length ? cs.map(c => '<div class="jd-row"><span class="jd-codecol">' + jdChip(b, c) + '</span><span class="jd-names">' + map[c].map(esc).join(', ') + '</span></div>').join('') : '<div class="jd-dim" style="margin:0">-</div>') + '</div>';
+}
+function jdWeekTable(who) {   // tabel per minggu (Senin–Minggu) + hitungan per staff
+  const mon = monOf(P(J.date)), days = rng(mon, addD(mon, 6)), names = {}, cls = { OPS: 'o', EMS: 'e', TRAINING: 't' };
+  days.forEach(d => { const sn = jdSnapOf(d); if (sn) Object.keys(sn.staff).forEach(k => names[k] = sn.staff[k].name); });
+  const keys = Object.keys(names).filter(k => !who || k === who).sort((a, b) => jdName(names[a]).localeCompare(jdName(names[b])));
+  const th = days.map((d, i) => '<th class="' + (d === J.date ? 'jd-sel' : '') + '" style="text-align:center">' + JD_DOW[i] + '<br>' + (+d.slice(8)) + '</th>').join('');
+  const rows = keys.map(k => {
+    const cnt = { OPS: 0, EMS: 0, TRAINING: 0 };
+    const tds = days.map(d => {
+      const sn = jdSnapOf(d), o = sn && sn.staff[k]; let h = '';
+      if (o) JD_BLK.forEach(b => (o[b[0]][+d.slice(8)] || []).forEach(c => { cnt[b[0]]++; h += '<span class="jd-mini ' + cls[b[0]] + '">' + esc(c) + '</span>'; }));
+      return '<td class="' + (d === J.date ? 'jd-sel' : '') + '" style="text-align:center">' + (h || '<span class="jd-dim" style="margin:0">-</span>') + '</td>';
+    }).join('');
+    return '<tr><td class="jd-sticky"><b>' + esc(jdName(names[k])) + '</b></td>' + tds + '<td style="text-align:center;font-weight:800">' + cnt.OPS + '</td><td style="text-align:center;font-weight:800">' + cnt.EMS + '</td><td style="text-align:center;font-weight:800">' + cnt.TRAINING + '</td></tr>';
+  }).join('');
+  return '<div class="section-label" style="margin:18px 0 8px">Jadwal minggu ' + short(mon) + ' – ' + short(addD(mon, 6)) + ' ' + P(addD(mon, 6)).getFullYear() + '</div>' +
+    '<div class="jd-dim" style="margin:0 0 8px"><span class="jd-mini o">OPS</span> <span class="jd-mini e">EMS</span> <span class="jd-mini t">Training</span> · kolom kanan = jumlah sesi minggu ini</div>' +
+    '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Nama</th>' + th + '<th style="text-align:center">OPS</th><th style="text-align:center">EMS</th><th style="text-align:center">TR</th></tr></thead><tbody>' + (rows || '<tr><td colspan="11" style="text-align:center;color:var(--text-faint)">Belum ada data untuk minggu ini.</td></tr>') + '</tbody></table></div>';
+}
 function jdRender() {
   const body = $('jdBody'); if (!body) return;
-  const months = Array.from(new Set(jdIdx().concat(Object.keys(J.snaps)))).sort().reverse(), ms = $('jdMonth');
-  ms.innerHTML = months.length ? months.map(m => { const a = m.split('-'); return '<option value="' + m + '">' + ML[+a[1] - 1] + ' ' + a[0] + '</option>'; }).join('') : '<option value="">Belum ada data</option>';
-  if (!J.month || months.indexOf(J.month) < 0) J.month = months[0] || ''; ms.value = J.month;
-  const snap = J.snaps[J.month] || null, ss = $('jdStaff');
-  const list = snap ? Object.keys(snap.staff).map(k => ({ k: k, n: jdName(snap.staff[k].name) })).sort((a, b) => a.n.localeCompare(b.n)) : [];
-  ss.innerHTML = '<option value="">' + (J.mode === 'me' ? 'Pilih nama staff…' : 'Semua staff') + '</option>' + list.map(x => '<option value="' + esc(x.k) + '">' + esc(x.n) + '</option>').join('');
-  ss.value = snap && snap.staff[J.staff] ? J.staff : '';
-  const who = ss.value;
+  const ds = J.date, today = iso(new Date()), snap = jdSnapOf(ds), ss = $('jdStaff'), names = {};
+  jdNeed().forEach(m => { const sn = J.snaps[m]; if (sn) Object.keys(sn.staff).forEach(k => names[k] = sn.staff[k].name); });
+  ss.innerHTML = '<option value="">Semua staff</option>' + Object.keys(names).map(k => ({ k: k, n: jdName(names[k]) })).sort((a, b) => a.n.localeCompare(b.n)).map(x => '<option value="' + esc(x.k) + '">' + esc(x.n) + '</option>').join('');
+  ss.value = names[J.staff] ? J.staff : ''; const who = ss.value;
+  $('jdDate').value = ds;
+  $('jdTitle').textContent = P(ds).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + (ds === today ? ' · hari ini' : '');
+  $('jdToday').style.display = ds === today ? 'none' : '';
   $('jdInfo').textContent = (J.loading ? 'Memuat jadwal… ' : '') + (J.lastOk ? 'Terakhir berhasil diperbarui: ' + jdFmt(J.lastOk) : 'Belum pernah berhasil memuat dari sheet') + ' · data Google Sheets bisa tertunda ± 5 menit';
+  const mk = ds.slice(0, 7), ma = mk.split('-'), mlabel = ML[+ma[1] - 1] + ' ' + ma[0];
   let ban = '';
   if (J.err) ban = '<div class="jd-ban bad">⚠️ Gagal memuat jadwal terbaru (' + esc(J.err) + ').' + (snap && snap.hasData ? ' Menampilkan data terakhir yang berhasil dimuat' + (snap.savedAt ? ' (' + jdFmt(snap.savedAt) + ')' : '') + '.' : '') + '</div>';
-  else if (J.emptyLive && J.emptyLive === J.month) ban = '<div class="jd-ban warn">Sheet saat ini belum berisi jadwal untuk bulan ini. Menampilkan data terakhir yang tersimpan.</div>';
+  else if (J.emptyLive === mk) ban = '<div class="jd-ban warn">Sheet saat ini belum berisi jadwal untuk ' + mlabel + '. Menampilkan data terakhir yang tersimpan.</div>';
   else if (snap && !snap.hasData) ban = '<div class="jd-ban warn">Sheet ' + esc(snap.title) + ' berhasil dimuat, tetapi belum ada kode jadwal yang terisi.</div>';
-  else if (!snap && !J.loading) ban = '<div class="jd-ban warn">Belum ada data jadwal.</div>';
+  else if (!snap && !J.loading) ban = '<div class="jd-ban warn">Belum ada data jadwal untuk ' + mlabel + '.' + (J.sheetTitle ? ' Sheet saat ini berisi ' + esc(J.sheetTitle) + '.' : '') + '</div>';
   $('jdBanner').innerHTML = ban;
   if (!snap || !snap.hasData) { body.innerHTML = ''; return; }
-  if (J.mode === 'me' && !who) { body.innerHTML = '<div class="jd-dim" style="padding:8px 2px">Pilih nama staff untuk melihat jadwalmu.</div>'; return; }
-  const a = J.month.split('-'), dim = new Date(+a[0], +a[1], 0).getDate(), today = iso(new Date());
-  let html = '', n = 0;
-  for (let d = 1; d <= dim; d++) {
-    const key = J.month + '-' + pad2(d), head = P(key).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    let rows = '', has = false;
-    if (J.mode === 'me') {
-      const o = snap.staff[who];
-      JD_BLK.forEach(b => { const cs = o[b[0]][d]; if (cs) has = true; rows += '<div class="jd-row"><span class="jd-lbl">' + b[1] + '</span><span>' + (cs ? cs.map(c => jdChip(b[0], c)).join(' ') : '<span class="jd-dim">-</span>') + '</span></div>'; });
-    } else {
-      JD_BLK.forEach(b => {
-        const map = {};
-        Object.keys(snap.staff).forEach(k => { if (who && k !== who) return; (snap.staff[k][b[0]][d] || []).forEach(c => { (map[c] = map[c] || []).push(jdName(snap.staff[k].name)); }); });
-        const cs = jdSort(b[0], Object.keys(map)); if (cs.length) has = true;
-        rows += '<div class="jd-row"><span class="jd-lbl">' + b[1] + '</span><span>' + (cs.length ? cs.map(c => '<div style="margin:2px 0">' + jdChip(b[0], c) + ' ' + map[c].map(esc).join(', ') + '</div>').join('') : '<span class="jd-dim">-</span>') + '</span></div>';
-      });
-    }
-    if (!has && !J.all) continue;
-    n++; html += '<div class="tp3-card jd-day' + (key === today ? ' jd-today' : '') + '"><div class="jd-h">' + esc(head) + (key === today ? ' · hari ini' : '') + '</div>' + rows + '</div>';
-  }
-  body.innerHTML = n ? html : '<div class="jd-dim" style="padding:8px 2px">Belum ada jadwal terisi' + (who ? ' untuk staff ini' : '') + ' pada bulan ini.</div>';
+  const E = jdEntries(ds, who);
+  body.innerHTML = jdDayCard('OPS', '⚙️ OPS', E.OPS) + jdDayCard('EMS', '✨ EMS', E.EMS) + jdDayCard('TRAINING', '🎓 Training', E.TRAINING) + jdWeekTable(who);
 }
 function initJadwal() {
   const nav = document.querySelector('.sidebar-nav'), after = $('navTrainer');
@@ -538,22 +548,26 @@ function initJadwal() {
   if (after) after.after(b); else if (nav) nav.appendChild(b);
   const v = document.createElement('section'); v.id = 'viewJadwal'; v.className = 'view-panel';
   v.innerHTML = '<div class="glass-card"><div class="photo-header"><h2>📅 Jadwal Staff</h2><button type="button" class="btn-action btn-copy" id="jdRef" style="padding:9px 14px">🔄 Refresh Jadwal</button></div>' +
-    '<div id="jdInfo" class="jd-dim" style="margin-bottom:12px"></div>' +
-    '<div class="tp3-seg" id="jdSeg"><button data-m="me" class="' + (J.mode === 'me' ? 'on' : '') + '">👤 Jadwal Personal</button><button data-m="all" class="' + (J.mode === 'all' ? 'on' : '') + '">👥 Semua Jadwal</button></div>' +
-    '<div class="tp3-ctl"><select id="jdStaff"></select><select id="jdMonth"></select></div>' +
-    '<label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-bottom:14px"><input type="checkbox" id="jdAll" style="width:auto"> Tampilkan semua tanggal (termasuk yang kosong)</label>' +
-    '<div id="jdBanner"></div><div id="jdBody"></div></div>';
+    '<div id="jdInfo" class="jd-dim" style="margin:0 0 14px"></div>' +
+    '<div class="jd-nav"><button type="button" class="jd-navbtn" id="jdPrev" title="Hari sebelumnya">‹</button><input type="date" id="jdDate"><button type="button" class="jd-navbtn" id="jdNext" title="Hari berikutnya">›</button></div>' +
+    '<div class="jd-title" id="jdTitle"></div><div style="text-align:center;margin:8px 0 12px"><button type="button" class="jd-todaybtn" id="jdToday">↺ Kembali ke hari ini</button></div>' +
+    '<select id="jdStaff"></select><div id="jdBanner" style="margin-top:12px"></div></div><div id="jdBody"></div>';
   document.querySelector('.main-content').appendChild(v);
   const cs = document.createElement('style');
-  cs.textContent = '.jd-dim{font-size:11.5px;color:var(--text-dim);margin-left:4px}.jd-day{margin-bottom:10px}.jd-h{font-weight:800;font-size:14px;margin-bottom:6px}' +
-    '.jd-row{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-top:1px solid var(--border)}.jd-lbl{width:62px;flex-shrink:0;font-size:11px;font-weight:800;color:var(--text-dim);text-transform:uppercase}' +
-    '.jd-chip{display:inline-block;background:var(--mint-soft);color:var(--chip-text);font-weight:800;font-size:12.5px;padding:3px 10px;border-radius:99px;margin:2px 0}.jd-today{border-color:var(--mint)}' +
-    '.jd-ban{padding:10px 12px;border-radius:12px;font-size:12.5px;font-weight:600;margin-bottom:12px}.jd-ban.bad{background:var(--bad-bg);color:var(--bad)}.jd-ban.warn{background:var(--warn-bg);color:var(--warn)}';
+  cs.textContent = '.jd-dim{font-size:11.5px;color:var(--text-dim);margin-left:4px}.jd-day{margin-bottom:12px}.jd-h{font-weight:800;font-size:15px;margin-bottom:6px}' +
+    '.jd-row{display:flex;gap:12px;align-items:baseline;padding:8px 0;border-top:1px solid var(--border)}.jd-codecol{min-width:118px;flex-shrink:0}.jd-codecol .jd-dim{display:block;margin:0}.jd-names{font-size:13.5px;font-weight:600}' +
+    '.jd-chip{display:inline-block;background:var(--mint-soft);color:var(--chip-text);font-weight:800;font-size:12.5px;padding:3px 10px;border-radius:99px;margin:2px 0}' +
+    '.jd-ban{padding:10px 12px;border-radius:12px;font-size:12.5px;font-weight:600}.jd-ban.bad{background:var(--bad-bg);color:var(--bad)}.jd-ban.warn{background:var(--warn-bg);color:var(--warn)}' +
+    '.jd-nav{display:flex;gap:8px;align-items:center}.jd-nav input{text-align:center;font-weight:700;flex:1}.jd-navbtn{width:46px;height:46px;border-radius:14px;border:1px solid var(--border);background:var(--mint-soft);color:var(--mint);font-size:22px;font-weight:800;cursor:pointer;flex-shrink:0}' +
+    '.jd-title{text-align:center;font-family:"Baloo 2";font-weight:700;font-size:18px;margin-top:12px}.jd-todaybtn{background:var(--coral-soft);color:var(--coral);border:none;border-radius:20px;padding:7px 16px;font-size:12px;font-weight:700;cursor:pointer}' +
+    '.jd-mini{display:inline-block;font-size:10.5px;font-weight:800;padding:2px 6px;border-radius:8px;margin:1px}.jd-mini.o{background:var(--mint-soft);color:var(--chip-text)}.jd-mini.e{background:rgba(0,122,255,.14);color:var(--sky)}.jd-mini.t{background:var(--coral-soft);color:var(--coral)}' +
+    '.jd-sel{background:var(--mint-soft)}.jd-sticky{position:sticky;left:0;background:var(--surface-solid);z-index:1;white-space:nowrap}';
   document.head.appendChild(cs);
-  $('jdSeg').onclick = e => { const x = e.target.closest('button'); if (!x) return; J.mode = x.dataset.m; try { localStorage.setItem('tp3:jd:mode', J.mode); } catch (_) {} document.querySelectorAll('#jdSeg button').forEach(y => y.classList.toggle('on', y === x)); jdRender(); };
+  $('jdPrev').onclick = () => jdGo(addD(J.date, -1));
+  $('jdNext').onclick = () => jdGo(addD(J.date, 1));
+  $('jdToday').onclick = () => jdGo(iso(new Date()));
+  $('jdDate').onchange = e => jdGo(e.target.value);
   $('jdStaff').onchange = e => { J.staff = e.target.value; try { localStorage.setItem('tp3:jd:staff', J.staff); } catch (_) {} jdRender(); };
-  $('jdMonth').onchange = async e => { J.month = e.target.value; await jdSnap(J.month); jdRender(); };
-  $('jdAll').onchange = e => { J.all = e.target.checked; jdRender(); };
   $('jdRef').onclick = () => jdLoad();
   const _sw = switchTab;
   switchTab = function (t) {
