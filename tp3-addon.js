@@ -292,7 +292,7 @@ function catOf(n) {
 const sessOf = n => /OPEN STUDIO|^OPS/.test(n) ? 'OPS' : /\bEMS\b/.test(n) ? 'EMS' : null;
 function aggregate(ds) {
   const nm = {}; (config.activities || []).forEach(a => nm[a.id] = (a.name || '').toUpperCase());
-  const cat = {}, ses = { OPS: 0, EMS: 0 }, days = {}; CATS.forEach(c => cat[c[0]] = 0); let has = false;
+  const cat = {}, ses = { OPS: 0, EMS: 0 }, days = {}, pd = {}; CATS.forEach(c => cat[c[0]] = 0); let has = false;
   ds.forEach(d => {
     const dd = loadDayDataLocal(d), cnt = (dd && dd.counts) || {}, dc = {};
     Object.keys(cnt).forEach(id => {
@@ -304,8 +304,9 @@ function aggregate(ds) {
     const tc = {}; lg(TK(d)).forEach(e => { const c = catOf(String(e.cat || '')); if (c) tc[c] = (tc[c] || 0) + 1; });
     Object.keys(tc).forEach(c => { dc[c] = Math.max(dc[c] || 0, tc[c]); has = true; });   // foto Try On & centang checklist = kejadian yang sama, ambil yang terbesar
     Object.keys(dc).forEach(c => cat[c] += dc[c]);
+    pd[d] = dc;
   });
-  return { cat: cat, ses: ses, days: days, has: has };
+  return { cat: cat, ses: ses, days: days, has: has, pd: pd };
 }
 let last = [], busy = false;
 function ensureCard() {
@@ -326,7 +327,24 @@ function drawExtras() {
   else if (!sd.length) sess = '<div style="color:var(--text-faint);font-size:13px">Data laporan OPS/EMS belum tersedia untuk periode ini.</div>';
   else sess = '<div class="tp3-grid"><div class="tp3-card"><div class="l">Total OPS</div><div class="n">' + A.ses.OPS + '</div><small>sesi</small></div><div class="tp3-card"><div class="l">Total EMS</div><div class="n">' + A.ses.EMS + '</div><small>sesi</small></div><div class="tp3-card"><div class="l">Total sesi</div><div class="n">' + (A.ses.OPS + A.ses.EMS) + '</div></div></div>' +
     '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Tanggal</th><th style="text-align:center">OPS</th><th style="text-align:center">EMS</th></tr></thead><tbody>' + sd.map(d => '<tr><td><b>' + short(d) + '</b></td><td style="text-align:center">' + A.days[d].OPS + '</td><td style="text-align:center">' + A.days[d].EMS + '</td></tr>').join('') + '</tbody></table></div>';
-  el.innerHTML = '<div class="tp3-grid">' + cards + '<div class="tp3-card"><div class="l">Total 7 kategori</div><div class="n">' + total + '</div></div></div><div class="section-label">Sesi OPS & EMS (mulai ' + short(T.SESSION_START) + ' 2026)</div>' + sess;
+  const today = iso(new Date()), upto = last.filter(d => d <= today);
+  const pdk = upto.filter(d => A.pd[d] && Object.keys(A.pd[d]).some(c => A.pd[d][c] > 0));
+  const catTbl = pdk.length ? '<div class="section-label">Rincian submission per tanggal</div><div class="data-table-wrap" style="margin-bottom:16px"><table class="data-table"><thead><tr><th>Tgl</th>' + CATS.map(c => '<th style="text-align:center">' + c[1].replace('Try On ', '').replace('GR (Google Review)', 'GR').replace('New Member', 'Member') + '</th>').join('') + '</tr></thead><tbody>' + pdk.slice().reverse().map(d => '<tr><td><b>' + short(d) + '</b></td>' + CATS.map(c => '<td style="text-align:center">' + ((A.pd[d] || {})[c[0]] || 0) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' : '';
+  el.innerHTML = '<div class="tp3-grid">' + cards + '<div class="tp3-card"><div class="l">Total 7 kategori</div><div class="n">' + total + '</div></div></div>' +
+    (A.has ? '<div class="section-label">Perkembangan harian per kategori</div><div class="tp3-card" style="margin-bottom:16px"><canvas id="tp3CatChart"></canvas></div>' : '') + catTbl +
+    '<div class="section-label">Sesi OPS & EMS (mulai ' + short(T.SESSION_START) + ' 2026)</div>' + sess +
+    (sd.length ? '<div class="section-label" style="margin-top:16px">Perkembangan harian sesi</div><div class="tp3-card"><canvas id="tp3SesChart"></canvas></div>' : '');
+  drawExtraCharts(A, upto, sd);
+}
+let catChart = null, sesChart = null;
+function drawExtraCharts(A, upto, sd) {
+  if (typeof Chart === 'undefined') return;
+  const pal = ['#0fb87f', '#007aff', '#ff6b4a', '#a44fe0', '#d98200', '#ff375f', '#0ea89a'], ar = window.innerWidth < 640 ? 1.2 : 2.2;
+  if (catChart) { catChart.destroy(); catChart = null; } if (sesChart) { sesChart.destroy(); sesChart = null; }
+  const c1 = $('tp3CatChart');
+  if (c1) catChart = new Chart(c1.getContext('2d'), { type: 'line', data: { labels: upto.map(short), datasets: CATS.map((c, i) => ({ label: c[1], data: upto.map(d => (A.pd[d] || {})[c[0]] || 0), borderColor: pal[i], backgroundColor: pal[i], tension: 0.3, pointRadius: 2 })) }, options: { responsive: true, aspectRatio: ar, plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } } });
+  const c2 = $('tp3SesChart');
+  if (c2) { const ds = upto.filter(d => d >= T.SESSION_START); sesChart = new Chart(c2.getContext('2d'), { type: 'bar', data: { labels: ds.map(short), datasets: [{ label: 'OPS', data: ds.map(d => (A.days[d] || {}).OPS || 0), backgroundColor: '#0fb87f', borderRadius: 4 }, { label: 'EMS', data: ds.map(d => (A.days[d] || {}).EMS || 0), backgroundColor: '#007aff', borderRadius: 4 }] }, options: { responsive: true, aspectRatio: ar, plugins: { legend: { position: 'bottom', labels: { boxWidth: 12 } } }, scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } } } } }); }
 }
 function sumText() {
   const A = aggregate(last), sd = Object.keys(A.days).sort();
