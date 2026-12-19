@@ -140,11 +140,41 @@ sanitizeConfig = function (cfg) {
   if (out && out.activities) keep.forEach(a => out.activities.push(a));
   return out;
 };
-function ensureDemo() {
-  if (!config || !Array.isArray(config.activities) || config.tp3DemoSeeded) return false;
-  config.tp3DemoSeeded = true;
-  if (!config.activities.some(a => a.id === T.DEMO_ID)) config.activities.push({ id: T.DEMO_ID, name: T.DEMO_NAME, icon: '🎯', link: '' });
-  return true;
+/* Pengaman sinkron pengaturan (staff & aktivitas). Dasar masalahnya: seluruh config disimpan sebagai SATU objek di cloud,
+   jadi perangkat yang config-nya kedaluwarsa bisa menimpa perubahan perangkat lain. Di sini setiap simpan diperiksa dulu ke cloud. */
+let cfgBase = null, lastCfg = null, demoSeen = false, pushQ = Promise.resolve();
+const clone = o => JSON.parse(JSON.stringify(o));
+function mergeCfg(base, local, remote) {   // gabungan 3 arah: cloud (terbaru) + perubahan lokal sejak sinkron terakhir
+  const out = clone(remote);
+  const bS = base.staff || [], lS = local.staff || [], del = bS.filter(x => lS.indexOf(x) < 0), add = lS.filter(x => bS.indexOf(x) < 0);
+  out.staff = (remote.staff || []).filter(x => del.indexOf(x) < 0); add.forEach(x => { if (out.staff.indexOf(x) < 0) out.staff.push(x); });
+  const bA = {}, lA = {}; (base.activities || []).forEach(a => bA[a.id] = a); (local.activities || []).forEach(a => lA[a.id] = a);
+  const gone = Object.keys(bA).filter(id => !lA[id]);
+  out.activities = (remote.activities || []).filter(a => gone.indexOf(a.id) < 0).map(a => (lA[a.id] && bA[a.id] && JSON.stringify(lA[a.id]) !== JSON.stringify(bA[a.id])) ? clone(lA[a.id]) : a);
+  (local.activities || []).forEach(a => { if (!bA[a.id] && !out.activities.some(x => x.id === a.id)) out.activities.push(clone(a)); });
+  ['opening', 'closing', 'staffEmails', 'lobProducts', 'lobStaff', 'trainerLinks'].forEach(k => { if (JSON.stringify(local[k]) !== JSON.stringify(base[k])) out[k] = clone(local[k]); });
+  return out;
+}
+async function safePush() {
+  let remote;
+  try { const raw = await remoteGet(REMOTE_CONFIG_KEY); remote = raw ? JSON.parse(raw) : null; }
+  catch (e) {   // cloud tidak terbaca: simpan lokal saja, jangan menimpa cloud
+    config.updatedAt = Date.now(); saveConfigLocal(config); configDirty = true; try { localStorage.setItem(CONFIG_DIRTY_KEY, '1'); } catch (_) {}
+    setStatus('offline'); showToast('Offline: pengaturan disimpan di perangkat ini, belum dikirim ke cloud'); return;
+  }
+  if (remote && cfgBase && (remote.updatedAt || 0) > (cfgBase.updatedAt || 0)) { config = mergeCfg(cfgBase, config, sanitizeConfig(remote)); renderAllChecklist(); }
+  await _push();
+  if (!configDirty) cfgBase = clone(config);
+}
+const _push = pushConfig;
+pushConfig = function () { pushQ = pushQ.then(safePush).catch(() => {}); return pushQ; };
+
+function ensureDemo() {   // hanya di memori; TIDAK mengirim apa pun ke cloud
+  if (!config || !Array.isArray(config.activities)) return;
+  let has = config.activities.some(a => a.id === T.DEMO_ID);
+  if (config === lastCfg && demoSeen && !has) { try { localStorage.setItem('tp3:demoOff', '1'); } catch (e) {} }   // pengguna menghapusnya
+  if (!has && !localStorage.getItem('tp3:demoOff')) { config.activities.push({ id: T.DEMO_ID, name: T.DEMO_NAME, icon: '🎯', link: '' }); has = true; }
+  lastCfg = config; demoSeen = has;
 }
 function decorate() {
   document.querySelectorAll('[data-edit="' + T.DEMO_ID + '"]').forEach(b => {
@@ -154,7 +184,7 @@ function decorate() {
   });
 }
 const _rac = renderAllChecklist;
-renderAllChecklist = function () { const ch = ensureDemo(); _rac(); decorate(); if (ch) pushConfig(); };
+renderAllChecklist = function () { if (config !== lastCfg) cfgBase = clone(config); ensureDemo(); _rac(); decorate(); };
 
 let selLob = '';
 function fillStaff(sel, keep) {
@@ -361,7 +391,7 @@ function drawStaffChart() {
   if (dn) { const c = dn.closest('.chart-card'); if (c) c.style.display = 'none'; const g = dn.closest('.chart-grid'); if (g) g.style.gridTemplateColumns = '1fr'; }
   const card = cv.closest('.chart-card'), ttl = card && card.querySelector('.section-label'); if (ttl) ttl.textContent = 'Aktivitas per Staff';
   const rows = typeof currentSummaryDataset !== 'undefined' ? currentSummaryDataset : [], by = {}, acts = {};
-  rows.forEach(r => { (by[r.staff] = by[r.staff] || { t: 0 }); by[r.staff][r.activity] = (by[r.staff][r.activity] || 0) + r.count; by[r.staff].t += r.count; acts[r.activity] = 1; });
+  rows.forEach(r => { const an = /^a\d{9,}$/.test(r.activity) ? 'Aktivitas lain (sudah dihapus)' : r.activity; (by[r.staff] = by[r.staff] || { t: 0 }); by[r.staff][an] = (by[r.staff][an] || 0) + r.count; by[r.staff].t += r.count; acts[an] = 1; });
   const staff = Object.keys(by).sort((a, b) => by[b].t - by[a].t), al = Object.keys(acts);
   const pal = ['#0fb87f', '#007aff', '#ff6b4a', '#a44fe0', '#d98200', '#ff375f', '#0ea89a', '#8e8e93'];
   if (typeof staffChartInstance !== 'undefined' && staffChartInstance) staffChartInstance.destroy();
@@ -494,7 +524,7 @@ const JD_MAT = { M: 'MacBook', W: 'Apple Watch', ACC: 'Aksesoris' };
 const jdDMY = d => d.slice(8) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4);
 const jdSnapOf = ds => J.snaps[ds.slice(0, 7)] || null;
 function jdNeed() { return Array.from(new Set([J.date.slice(0, 7), addD(J.date, 6).slice(0, 7)])); }
-async function jdGo(ds) { if (!ds) return; J.date = ds; await Promise.all(jdNeed().map(jdSnap)); jdRender(); }
+async function jdGo(ds) { if (!ds) return; J.date = ds; await Promise.all(jdNeed().map(jdSnap)); jdRender(); if (!J.loading && Date.now() - J.t > 120000) jdLoad(); }
 function jdEntries(ds, who) {   // { OPS:{kode:[nama]}, EMS:{...} } untuk satu tanggal
   const snap = jdSnapOf(ds), d = +ds.slice(8), out = { OPS: {}, EMS: {} }; if (!snap) return out;
   Object.keys(snap.staff).forEach(k => { if (who && k !== who) return; ['OPS', 'EMS'].forEach(b => { (snap.staff[k][b][d] || []).forEach(c => { (out[b][c] = out[b][c] || []).push(jdName(snap.staff[k].name)); }); }); });
@@ -523,6 +553,11 @@ function jdTrainTable(who) {   // tabel 7 hari (mulai tanggal terpilih) khusus T
   return '<div class="jd-panel" style="margin-top:16px"><div class="jd-ph"><span class="jd-dot" style="background:var(--mint)"></span>Training &amp; Roleplay — 7 hari <span class="jd-dim">(' + jdDMY(days[0]) + ' – ' + jdDMY(days[6]) + ')</span></div>' +
     '<div class="jd-tw"><table class="jd-tbl"><thead><tr><th>Nama</th>' + th + '<th>Total</th></tr></thead><tbody>' + (rows || '<tr><td colspan="9" style="text-align:center">Belum ada data untuk periode ini.</td></tr>') + '</tbody></table></div></div>';
 }
+function jdStat(snap) {
+  const days = {}; let n = 0;
+  if (snap) Object.keys(snap.staff).forEach(k => JD_BLK.forEach(b => Object.keys(snap.staff[k][b[0]]).forEach(d => { days[d] = 1; n += snap.staff[k][b[0]][d].length; })));
+  return { n: n, ds: Object.keys(days).map(Number).sort((a, b) => a - b) };
+}
 function jdRender() {
   const body = $('jdBody'); if (!body) return;
   const ds = J.date, snap = jdSnapOf(ds), ss = $('jdStaff'), names = {};
@@ -530,8 +565,9 @@ function jdRender() {
   ss.innerHTML = '<option value="">Semua staff</option>' + Object.keys(names).map(k => ({ k: k, n: jdName(names[k]) })).sort((a, b) => a.n.localeCompare(b.n)).map(x => '<option value="' + esc(x.k) + '">' + esc(x.n) + '</option>').join('');
   ss.value = names[J.staff] ? J.staff : ''; const who = ss.value;
   $('jdDate').value = ds; $('jdDow').textContent = P(ds).toLocaleDateString('id-ID', { weekday: 'long' });
-  $('jdInfo').textContent = (J.loading ? 'Memuat jadwal… ' : '') + (J.lastOk ? 'Terakhir berhasil diperbarui: ' + jdFmt(J.lastOk) : 'Belum pernah berhasil memuat dari sheet') + ' · data Google Sheets bisa tertunda ± 5 menit';
   const mk = ds.slice(0, 7), ma = mk.split('-'), mlabel = ML[+ma[1] - 1] + ' ' + ma[0];
+  const sx = jdStat(snap);
+  $('jdInfo').textContent = (J.loading ? 'Memuat jadwal… ' : '') + (J.lastOk ? 'Terakhir berhasil diperbarui: ' + jdFmt(J.lastOk) : 'Belum pernah berhasil memuat dari sheet') + ' · terbaca di ' + mlabel + ': ' + sx.n + ' kode, ' + sx.ds.length + ' hari' + (sx.ds.length ? ' (tgl ' + sx.ds[0] + '–' + sx.ds[sx.ds.length - 1] + ')' : '') + (who ? ' · filter: ' + jdName(names[who]) : '') + ' · data Google Sheets bisa tertunda ± 5 menit';
   let ban = '';
   if (J.err) ban = '<div class="jd-ban bad">⚠️ Gagal memuat jadwal terbaru (' + esc(J.err) + ').' + (snap && snap.hasData ? ' Menampilkan data terakhir yang berhasil dimuat' + (snap.savedAt ? ' (' + jdFmt(snap.savedAt) + ')' : '') + '.' : '') + '</div>';
   else if (J.emptyLive === mk) ban = '<div class="jd-ban warn">Sheet saat ini belum berisi jadwal untuk ' + mlabel + '. Menampilkan data terakhir yang tersimpan.</div>';
@@ -540,7 +576,7 @@ function jdRender() {
   $('jdBanner').innerHTML = ban;
   if (!snap || !snap.hasData) { body.innerHTML = ''; return; }
   const E = jdEntries(ds, who);
-  const col = (b, title, acc, none) => { const cs = jdSort(b, Object.keys(E[b])); return '<div class="jd-panel"><div class="jd-ph"><span class="jd-dot" style="background:' + acc + '"></span>' + title + '</div>' + (cs.length ? cs.map(c => jdSess(b, c, E[b][c], acc, ds)).join('') : '<div class="jd-empty">' + none + '</div>') + '</div>'; };
+  const col = (b, title, acc, none) => { const cs = jdSort(b, Object.keys(E[b])); return '<div class="jd-panel"><div class="jd-ph"><span class="jd-dot" style="background:' + acc + '"></span>' + title + '</div>' + (cs.length ? cs.map(c => jdSess(b, c, E[b][c], acc, ds)).join('') : '<div class="jd-empty">' + none + (who ? ' untuk ' + esc(jdName(names[who])) : '') + '</div>') + '</div>'; };
   body.innerHTML = '<div class="jd-grid">' + col('OPS', 'Open Studio (OPS)', '#a44fe0', 'Tidak ada jadwal OPS') + col('EMS', 'EMS', '#d98200', 'Tidak ada jadwal EMS') + '</div>' + jdTrainTable(who);
 }
 function initJadwal() {
